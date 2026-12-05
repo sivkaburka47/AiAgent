@@ -4,10 +4,12 @@ import contextlib
 import io
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from datetime import date, datetime, time, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest.mock import patch
 
 from core.tools.base import ToolError
@@ -16,6 +18,13 @@ from skills import reminders as r
 from skills.tests.support import execute, json_reply, scripted
 
 NOW = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+
+TASK_NS = "http://schemas.microsoft.com/windows/2004/02/mit/task"
+
+
+def task_text(root, tag):
+    """Текст элемента определения задачи планировщика."""
+    return root.find(f".//{{{TASK_NS}}}{tag}").text
 
 
 def wall(*parts):
@@ -271,6 +280,9 @@ class WindowsToastTest(unittest.TestCase):
             script = base64.b64decode(args[4]).decode("utf-16-le")
             self.assertIn("ToastText02", script)
             self.assertIn("Позвонить &lt;маме&gt; &amp; &apos;выйти&apos;", script)
+            # powershell из pythonw-задачи планировщика не должен мигать консолью
+            self.assertEqual(run.call_args.kwargs.get("creationflags"),
+                             getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
     def test_failure_raises_delivery_error(self):
         done = subprocess.CompletedProcess([], 1, stdout=b"", stderr=b"boom")
@@ -282,6 +294,23 @@ class WindowsToastTest(unittest.TestCase):
         done = subprocess.CompletedProcess([], 0, stdout="", stderr="")
         with patch("skills.reminders.subprocess.run", return_value=done):
             r.WindowsToastSink._show("x")  # не бросает
+
+
+class TaskXmlTest(unittest.TestCase):
+    """Определение задачи планировщика: pythonw напрямую, без cmd-обёртки и окна."""
+
+    def test_escapes_paths_and_stays_valid_xml(self):
+        xml = r._task_xml(PureWindowsPath("C:/P&<>/pythonw.exe"), NOW)
+        declaration, body = xml.split("?>", 1)
+        self.assertIn("UTF-16", declaration)  # schtasks читает определение в UTF-16
+        root = ET.fromstring(body)
+        self.assertEqual(task_text(root, "Command"), "C:\\P&<>\\pythonw.exe")
+        self.assertEqual(task_text(root, "Arguments"), "-m skills.reminders check")
+        self.assertEqual(task_text(root, "Interval"), "PT1M")
+
+    def test_start_boundary_is_local_naive_time(self):
+        xml = r._task_xml(PureWindowsPath("C:/pythonw.exe"), NOW)
+        self.assertIn(r.local(NOW).strftime("%Y-%m-%dT%H:%M:%S"), xml)
 
 
 class ToolsTest(unittest.TestCase):
@@ -371,19 +400,42 @@ class CheckServiceTest(unittest.TestCase):
             self.assertIn("[]", out.getvalue())
 
     def test_service_install_and_uninstall(self):
-        done = subprocess.CompletedProcess([], 0, stdout="", stderr="")
-        with patch("skills.reminders.subprocess.run", return_value=done) as run,              patch("skills.reminders.is_windows", return_value=True),              contextlib.ExitStack() as stack:
+        seen = []
+
+        def fake_schtasks(args, **kwargs):
+            # определение задачи читаем сразу: временный каталог живёт только внутри install
+            xml = None
+            if "/XML" in args:
+                xml = Path(args[args.index("/XML") + 1]).read_text(encoding="utf-16")
+            seen.append((list(args), xml))
+            return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+        with patch("skills.reminders.subprocess.run", fake_schtasks), \
+             patch("skills.reminders.is_windows", return_value=True), \
+             contextlib.ExitStack() as stack:
             for item in self.patches:
                 stack.enter_context(item)
             r.main(["service", "--install"])
-            create = run.call_args[0][0]
-            self.assertEqual(create[4], r.TASK_NAME)
-            self.assertEqual(create[create.index("/SC"):create.index("/SC") + 2], ["/SC", "MINUTE"])
-            launcher = Path(create[create.index("/TR") + 1])
-            self.assertIn("skills.reminders check", launcher.read_text(encoding="utf-8"))
-            self.addCleanup(launcher.unlink, missing_ok=True)
             r.main(["service", "--uninstall"])
-            self.assertEqual(run.call_args[0][0][:3], ["schtasks", "/Delete", "/F"])
+
+        create, definition = seen[0]
+        self.assertEqual(create[:5], ["schtasks", "/Create", "/F", "/TN", r.TASK_NAME])
+        self.assertEqual(create[5], "/XML")
+        self.assertEqual(Path(create[6]).name, f"{r.TASK_NAME}.xml")
+        delete, nothing = seen[1]
+        self.assertEqual(delete[:3], ["schtasks", "/Delete", "/F"])
+        self.assertIsNone(nothing)
+
+        root = ET.fromstring(definition.split("?>", 1)[1])  # объявление UTF-16 — для schtasks
+        python = Path(sys.executable).with_name("pythonw.exe")
+        python = str(python) if python.exists() else str(Path(sys.executable))
+        self.assertEqual(task_text(root, "Command"), python)
+        self.assertEqual(task_text(root, "Arguments"), "-m skills.reminders check")
+        self.assertEqual(task_text(root, "WorkingDirectory"), str(r.ROOT))
+        self.assertEqual(task_text(root, "Interval"), "PT1M")
+        self.assertEqual(task_text(root, "LogonType"), "InteractiveToken")
+        self.assertEqual(task_text(root, "DisallowStartIfOnBatteries"), "false")
+        self.assertNotIn(".cmd", definition)  # мигавшее окно — это было окно cmd-обёртки
 
     def test_service_refused_off_windows(self):
         with patch("skills.reminders.is_windows", return_value=False),              contextlib.ExitStack() as stack:

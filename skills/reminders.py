@@ -16,6 +16,7 @@ import logging
 import os
 import subprocess
 import sys
+import tempfile
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
@@ -276,8 +277,11 @@ class WindowsToastSink:
                 "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("
                 f"'{WindowsToastSink.APP_ID}').Show($toast)")
             encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+            # без CREATE_NO_WINDOW powershell, вызванный из pythonw-задачи планировщика,
+            # открывал бы мигающее консольное окно при каждом напоминании
             done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-                                  capture_output=True, timeout=20)
+                                  capture_output=True, timeout=20,
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             if done.returncode:
                 detail = done.stderr.decode("cp1251", "replace").strip()[-300:] or f"exit code {done.returncode}"
                 raise ToolError(f"Windows toast failed: {detail}")
@@ -382,26 +386,60 @@ def _console_text(data: bytes) -> str:
     return data.decode("utf-8", "replace")
 
 
-def _launcher_path() -> Path:
-    """cmd-файл, который задача планировщика запускает каждую минуту."""
-    return ROOT / "docker-data" / "reminders-task.cmd"
+def _task_xml(python: Path, now: datetime) -> str:
+    """XML определения задачи: pythonw раз в минуту, без cmd-обёртки и без окна.
+
+    Планировщик не умеет запускать задачи «скрытым окном», а cmd/bat-файл в
+    интерактивном сеансе открывает видимое консольное окно — поэтому действие
+    задачи запускает pythonw напрямую, с корнем репозитория как рабочим каталогом.
+    """
+    return (
+        '<?xml version="1.0" encoding="UTF-16"?>\n'
+        '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">\n'
+        "  <Triggers>\n"
+        "    <TimeTrigger>\n"
+        f'      <StartBoundary>{local(now).strftime("%Y-%m-%dT%H:%M:%S")}</StartBoundary>\n'
+        "      <Repetition><Interval>PT1M</Interval></Repetition>\n"
+        "    </TimeTrigger>\n"
+        "  </Triggers>\n"
+        "  <Settings>\n"
+        "    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\n"
+        "    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\n"
+        "    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\n"
+        "    <ExecutionTimeLimit>PT30M</ExecutionTimeLimit>\n"
+        "  </Settings>\n"
+        "  <Principals>\n"
+        '    <Principal id="Author">\n'
+        "      <LogonType>InteractiveToken</LogonType>\n"
+        "    </Principal>\n"
+        "  </Principals>\n"
+        '  <Actions Context="Author">\n'
+        "    <Exec>\n"
+        f"      <Command>{xml_escape(str(python))}</Command>\n"
+        "      <Arguments>-m skills.reminders check</Arguments>\n"
+        f"      <WorkingDirectory>{xml_escape(str(ROOT))}</WorkingDirectory>\n"
+        "    </Exec>\n"
+        "  </Actions>\n"
+        "</Task>\n"
+    )
 
 
 def install_windows_task() -> str:
-    """Зарегистрировать задачу: раз в минуту запускать проверку напоминаний без окна."""
+    """Зарегистрировать задачу: раз в минуту проверять напоминания без окна."""
     if not is_windows():
         raise ToolError("the scheduler task is Windows-only")
     python = Path(sys.executable).with_name("pythonw.exe")  # без консольного окна
     if not python.exists():
         python = Path(sys.executable)
-    crlf = chr(13) + chr(10)
-    launcher = _launcher_path()
-    launcher.parent.mkdir(parents=True, exist_ok=True)
-    launcher.write_text("@echo off" + crlf + f'cd /d "{ROOT}"' + crlf +
-                        f'"{python}" -m skills.reminders check' + crlf, encoding="utf-8")
-    done = subprocess.run(["schtasks", "/Create", "/F", "/TN", TASK_NAME,
-                           "/SC", "MINUTE", "/MO", "1", "/TR", str(launcher)],
-                          capture_output=True)
+    with tempfile.TemporaryDirectory() as folder:
+        # определение нужно планировщику только в момент регистрации; хранить файл
+        # в docker-data нельзя — каталог данных однажды уже пересобрали, и задача
+        # осталась запускать несуществующий cmd-файл
+        definition = Path(folder) / f"{TASK_NAME}.xml"
+        definition.write_text(_task_xml(python, utcnow()), encoding="utf-16")
+        done = subprocess.run(["schtasks", "/Create", "/F", "/TN", TASK_NAME,
+                               "/XML", str(definition)],
+                              capture_output=True)
     if done.returncode:
         raise ToolError("schtasks failed: " + _console_text(done.stderr or done.stdout).strip()[-300:])
     return ("Задача '" + TASK_NAME + "' создана: напоминания проверяются каждую минуту, "
