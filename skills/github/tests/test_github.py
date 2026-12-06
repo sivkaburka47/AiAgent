@@ -107,7 +107,7 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(execute(tools["github_list_commits"], path="x.txt", limit=2),
                          [{"sha": "abcdef1", "message": "Title", "author": "Ann", "date": "2026-12-05"}] * 2)
         self.assertEqual(calls[0][2], {"per_page": "2", "path": "x.txt"})
-        self.assertEqual([item["number"] for item in execute(tools["github_list_issues"])], [3])  # PR пропущен
+        self.assertEqual([item["number"] for item in execute(tools["github_list_issues"])], [3])
         one = execute(tools["github_get_issue"], number=3)
         self.assertEqual((one["title"], one["labels"], one["body"]), ("Bug", ["bug"], "It breaks"))
         self.assertEqual(one["comments"], [{"author": "bob", "created": "2026-12-04", "body": "Same here"}] * 10)
@@ -129,7 +129,7 @@ class ToolsTest(unittest.TestCase):
                                   ("POST", "/repos/o/r/pulls", json_reply(dict(pr, number=8))), token="tok")
         made = execute(tools["github_create_pull_request"], title=" Skills ", head=" feature/skills ", body="Text")
         self.assertEqual(made["number"], 8)
-        self.assertEqual(calls[0][1], "/repos/o/r")  # base не задан — смотрим ветку по умолчанию
+        self.assertEqual(calls[0][1], "/repos/o/r")
         self.assertEqual(calls[1][4], {"title": "Skills", "head": "feature/skills",
                                        "base": "main", "body": "Text"})
 
@@ -151,7 +151,7 @@ class ToolsTest(unittest.TestCase):
         changed = execute(tools["github_commit_file"], path="/docs/notes.md", message="Update", content="Текст")
         self.assertEqual((changed["commit"], changed["path"]), ("c0ffee0", "docs/notes.md"))
         put = calls[5][4]
-        self.assertEqual(put["sha"], "oldsha")  # обновление: sha текущего файла
+        self.assertEqual(put["sha"], "oldsha")
         self.assertEqual(base64.b64decode(put["content"]).decode("utf-8"), "Текст")
         merged = execute(tools["github_merge_pull_request"], number=7, method="squash")
         self.assertEqual((merged["merged"], merged["sha"]), (True, "deadbee"))
@@ -170,7 +170,7 @@ class ToolsTest(unittest.TestCase):
         )
         made = execute(tools["github_commit_file"], path="new.md", message="Add", content="hi")
         self.assertEqual(made["commit"], "abc")
-        self.assertNotIn("sha", calls[2][4])  # создание: без sha
+        self.assertNotIn("sha", calls[2][4])
 
     def test_writes_require_token(self):
         tools, calls = self.tools(token=None)

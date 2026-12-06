@@ -39,7 +39,7 @@ TWO_DAYS_URL = t.API + "/schedule/group?dateFrom=2026-12-08&dateTo=2026-12-09&id
 def fake_tsu(routes):
     calls = []
 
-    def fetch(url):  # как настоящий http.get_json: возвращает разобранный JSON
+    def fetch(url):
         calls.append(url)
         if url not in routes:
             raise ToolError(f"unexpected request {url}")
@@ -51,7 +51,7 @@ def fake_tsu(routes):
 
 class HelpersTest(unittest.TestCase):
     def test_clock_is_tomsk_time(self):
-        # InTime отдаёт секунды от полуночи UTC: 6300 -> 08:45 в Томске
+
         self.assertEqual(t._clock(6300), "08:45")
         self.assertEqual(t._clock(12000), "10:20")
         self.assertEqual(t._clock(12600), "10:30")
@@ -89,11 +89,11 @@ class CacheTest(unittest.TestCase):
         tsu, calls = fake_tsu({t.API + "/faculties": FACULTIES})
         self.assertEqual(t.faculties(tsu), FACULTIES)
         self.assertEqual(t.faculties(tsu), FACULTIES)
-        self.assertEqual(len(calls), 1)  # второй раз — из кэша
-        fresh = t.Tsu(fetch=tsu.fetch, cache=t.Cache(ttl=0))  # ttl=0: всегда протухло
+        self.assertEqual(len(calls), 1)
+        fresh = t.Tsu(fetch=tsu.fetch, cache=t.Cache(ttl=0))
         t.faculties(fresh)
         t.faculties(fresh)
-        self.assertEqual(len(calls), 3)  # 1 из первой части + 2 без кэша
+        self.assertEqual(len(calls), 3)
 
 
 class GroupTest(unittest.TestCase):
@@ -108,7 +108,7 @@ class GroupTest(unittest.TestCase):
         matches, failed = t.find_group("862402", tsu)
         self.assertEqual(matches, [{"id": "g1", "name": "862402", "faculty": "ФИТ"}])
         self.assertEqual(failed, [])
-        found, _ = t.find_group(" 8624 ", tsu)  # пробелы и часть номера
+        found, _ = t.find_group(" 8624 ", tsu)
         self.assertEqual([g["name"] for g in found], ["862402", "862401"])
         self.assertEqual(t.find_group("99999", tsu)[0], [])
         with self.assertRaisesRegex(ToolError, "pass the group number"):
@@ -117,7 +117,7 @@ class GroupTest(unittest.TestCase):
     def test_resolve_group(self):
         tsu, _ = fake_tsu(self.routes)
         with patch("skills.tsu_schedule.setting", return_value="g1"):
-            self.assertEqual(t.resolve_group(None, tsu), ("g1", None))  # группа владельца
+            self.assertEqual(t.resolve_group(None, tsu), ("g1", None))
         self.assertEqual(t.resolve_group("862402", tsu), ("g1", "862402"))
         with self.assertRaisesRegex(ToolError, "several groups match"):
             t.resolve_group("8624", tsu)
@@ -141,7 +141,7 @@ class ScheduleTest(unittest.TestCase):
     def test_owner_group_name_from_participants(self):
         tsu, _ = fake_tsu({TWO_DAYS_URL: GRID})
         result = t.schedule_view("g1", None, date(2026, 12, 8), date(2026, 12, 9), tsu)
-        self.assertEqual(result["group"], "862402")  # имя взято из data["groups"]
+        self.assertEqual(result["group"], "862402")
 
     def test_unexpected_response(self):
         tsu, _ = fake_tsu({TWO_DAYS_URL: {"error": "boom"}})
@@ -162,7 +162,7 @@ class ToolsTest(unittest.TestCase):
             result = execute(t.TsuSchedule(tsu))
         self.assertEqual(result["group"], "862402")
         self.assertIn(WEEK_URL, calls)
-        self.assertEqual(len(calls), 1)  # расписание из кэша не перезапрашивается
+        self.assertEqual(len(calls), 1)
 
     def test_explicit_range_and_group(self):
         tsu, calls = fake_tsu(self.routes)

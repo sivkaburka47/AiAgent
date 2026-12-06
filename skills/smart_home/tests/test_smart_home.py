@@ -30,7 +30,7 @@ KETTLE = {
                       "state": {"instance": "temperature", "value": 85}}],
     "properties": [],
 }
-HOME = {  # реальная форма /user/info: устройства верхним списком, room — id комнаты
+HOME = {
     "status": "ok",
     "rooms": [{"id": "r1", "name": "Гостиная", "devices": ["d1", "d2"]},
               {"id": "r2", "name": "Кухня", "devices": ["d3"]}],
@@ -40,13 +40,13 @@ HOME = {  # реальная форма /user/info: устройства вер�
                   {"id": "s2", "name": "Уход из дома", "is_active": False}],
     "households": [{"id": "h1", "name": "Дом", "type": "household"}],
 }
-DONE = {"devices": [{"id": "d2", "actions": [
-    {"type": "devices.capabilities.on_off", "state": {"instance": "on", "value": True},
-     "action_result": {"status": "DONE"}}]}]}
-FAILED = {"devices": [{"id": "d2", "actions": [
-    {"type": "devices.capabilities.on_off", "state": {"instance": "on", "value": True},
-     "action_result": {"status": "ERROR", "error_code": "DEVICE_OFFLINE",
-                       "error_message": "Device is offline"}}]}]}
+DONE = {"devices": [{"id": "d2", "capabilities": [
+    {"type": "devices.capabilities.on_off",
+     "state": {"instance": "on", "action_result": {"status": "DONE"}}}]}]}
+FAILED = {"devices": [{"id": "d2", "capabilities": [
+    {"type": "devices.capabilities.on_off",
+     "state": {"instance": "on", "action_result": {"status": "ERROR", "error_code": "DEVICE_OFFLINE",
+                                                   "error_message": "Device is offline"}}}]}]}
 
 
 def fake_home(routes, calls=None):
@@ -79,11 +79,11 @@ class ViewsTest(unittest.TestCase):
 
     def test_find_device_by_name_and_alias(self):
         self.assertEqual(s.find_device(HOME, "лампа")["id"], "d2")
-        self.assertEqual(s.find_device(HOME, "розетка")["id"], "d1")  # по имени
-        self.assertEqual(s.find_device(HOME, "умная")["id"], "d1")  # по псевдониму
-        self.assertEqual(s.find_device(HOME, "d3")["id"], "d3")  # по id из списка совпадений
+        self.assertEqual(s.find_device(HOME, "розетка")["id"], "d1")
+        self.assertEqual(s.find_device(HOME, "умная")["id"], "d1")
+        self.assertEqual(s.find_device(HOME, "d3")["id"], "d3")
         with self.assertRaisesRegex(ToolError, "several devices match"):
-            s.find_device(HOME, "чайник")  # «Розетка чайника» и «Чайник»
+            s.find_device(HOME, "чайник")
         with self.assertRaisesRegex(ToolError, "not found"):
             s.find_device(HOME, "утюг")
         with self.assertRaisesRegex(ToolError, "pass the device name"):
@@ -111,6 +111,22 @@ class CapabilityTest(unittest.TestCase):
             s.capability_of(LAMP, "volume", 5)
         self.assertIn("brightness, on, temperature_k", str(caught.exception))
 
+    def test_color_and_scene_capabilities(self):
+        pink = {"h": 330, "s": 100, "v": 100}
+        self.assertEqual(s.capability_of(LAMP, "hsv", pink),
+                         {"type": "devices.capabilities.color_setting",
+                          "state": {"instance": "hsv", "value": pink}})
+        self.assertEqual(s.capability_of(LAMP, "цвет", pink),
+                         s.capability_of(LAMP, "hsv", pink))
+        self.assertEqual(s.capability_of(LAMP, "color", "party"),
+                         {"type": "devices.capabilities.color_setting",
+                          "state": {"instance": "scene", "value": "party"}})
+        self.assertEqual(s.capability_of(LAMP, "scene", "party"),
+                         {"type": "devices.capabilities.color_setting",
+                          "state": {"instance": "scene", "value": "party"}})
+        with self.assertRaisesRegex(ToolError, "has no color control"):
+            s.capability_of(SOCKET, "hsv", pink)
+
 
 class ActionsTest(unittest.TestCase):
     def test_apply_action_sends_batch_and_reports_done(self):
@@ -133,7 +149,7 @@ class ActionsTest(unittest.TestCase):
         home, calls = fake_home({})
         with self.assertRaisesRegex(ToolError, "offline"):
             s.apply_action(home, KETTLE, None, True)
-        self.assertEqual(calls, [])  # в API не ходим
+        self.assertEqual(calls, [])
 
 
 class RoomControlTest(unittest.TestCase):
@@ -156,22 +172,56 @@ class RoomControlTest(unittest.TestCase):
 
     def test_filters_by_room_and_kind(self):
         home, calls = fake_home({("POST", "/devices/actions"): json_reply({"devices": [
-            {"id": "d2", "actions": [{"action_result": {"status": "DONE"}}]},
-            {"id": "d3", "actions": [{"action_result": {"status": "ERROR",
-                                                        "error_code": "DEVICE_OFFLINE"}}]},
+            {"id": "d2", "capabilities": [{"type": "devices.capabilities.on_off",
+                                           "state": {"instance": "on",
+                                                     "action_result": {"status": "DONE"}}}]},
+            {"id": "d3", "capabilities": [{"type": "devices.capabilities.on_off",
+                                           "state": {"instance": "on",
+                                                     "action_result": {"status": "ERROR",
+                                                                       "error_code": "DEVICE_OFFLINE"}}}]},
         ]})})
         result = s.apply_room_action(home, HOME, "Гостиная", False, kind="свет")
         body = calls[0][3]
-        self.assertEqual([item["id"] for item in body["devices"]], ["d2"])  # розетка не «свет»
+        self.assertEqual([item["id"] for item in body["devices"]], ["d2"])
         self.assertEqual(result["count"], 1)
         self.assertEqual(result["switched"], [{"id": "d2", "name": "Лампа"}])
         self.assertEqual(result["failed"][0]["error"], "DEVICE_OFFLINE")
 
     def test_room_id_and_no_kind_means_everything_switchable(self):
         home, calls = fake_home({("POST", "/devices/actions"): json_reply({"devices": [
-            {"id": "d3", "actions": [{"action_result": {"status": "DONE"}}]}]})})
-        result = s.apply_room_action(home, HOME, "r2", True)  # по id комнаты
-        self.assertEqual((result["room"], result["count"]), ("Кухня", 1))  # чайник офлайн-модели, но capable
+            {"id": "d3", "capabilities": [{"type": "devices.capabilities.on_off",
+                                           "state": {"instance": "on",
+                                                     "action_result": {"status": "DONE"}}}]}]})})
+        result = s.apply_room_action(home, HOME, "r2", True)
+        self.assertEqual((result["room"], result["count"]), ("Кухня", 1))
+
+    def test_room_color_and_scene_actions(self):
+        pink = {"h": 330, "s": 100, "v": 100}
+        answer = {"devices": [{"id": "d2", "capabilities": [
+            {"type": "devices.capabilities.on_off", "state": {"instance": "on",
+                                                              "action_result": {"status": "DONE"}}},
+            {"type": "devices.capabilities.color_setting", "state": {"instance": "hsv",
+                                                                     "action_result": {"status": "DONE"}}}]}]}
+        home, calls = fake_home({("POST", "/devices/actions"): json_reply(answer)})
+        result = s.apply_room_action(home, HOME, "Гостиная", True, kind="свет", color=pink)
+        actions = calls[0][3]["devices"][0]["actions"]
+        self.assertEqual(actions[0], {"type": "devices.capabilities.on_off",
+                                      "state": {"instance": "on", "value": True}})
+        self.assertEqual(actions[1], {"type": "devices.capabilities.color_setting",
+                                      "state": {"instance": "hsv", "value": pink}})
+        self.assertEqual(result["count"], 1)
+        home, calls = fake_home({("POST", "/devices/actions"): json_reply(answer)})
+        s.apply_room_action(home, HOME, "Гостиная", True, kind="свет", scene="party")
+        self.assertEqual(calls[0][3]["devices"][0]["actions"][1],
+                         {"type": "devices.capabilities.color_setting",
+                          "state": {"instance": "scene", "value": "party"}})
+
+    def test_room_color_validation(self):
+        home, _ = fake_home({})
+        with self.assertRaisesRegex(ToolError, "color must be"):
+            s.apply_room_action(home, HOME, "Гостиная", True, color={"h": 330})
+        with self.assertRaisesRegex(ToolError, "h is 0-360"):
+            s.apply_room_action(home, HOME, "Гостиная", True, color={"h": 999, "s": 100, "v": 100})
 
     def test_no_switchable_devices(self):
         empty = {"status": "ok", "rooms": [{"id": "r9", "name": "Сарай", "devices": []}],
@@ -183,7 +233,9 @@ class RoomControlTest(unittest.TestCase):
     def test_tool_roundtrip(self):
         routes = {("GET", "/user/info"): json_reply(HOME),
                   ("POST", "/devices/actions"): json_reply({"devices": [
-                      {"id": "d2", "actions": [{"action_result": {"status": "DONE"}}]}]})}
+                      {"id": "d2", "capabilities": [{"type": "devices.capabilities.on_off",
+                                                     "state": {"instance": "on",
+                                                               "action_result": {"status": "DONE"}}}]}]})}
         home, calls = fake_home(routes)
         result = execute(s.SmartHomeControlRoom(home), room="гостиная", value=True, kind="light")
         self.assertEqual((result["room"], result["count"]), ("Гостиная", 1))
@@ -227,7 +279,7 @@ class ToolsTest(unittest.TestCase):
         result = execute(s.SmartHomeRunScenario(home), name="Вечерний свет")
         self.assertEqual((result["id"], result["started"]), ("s1", True))
         self.assertEqual(calls[-1][1], s.API + "/scenarios/s1/actions")
-        self.assertIsNone(calls[-1][3])  # запуск сценария — POST без тела
+        self.assertIsNone(calls[-1][3])
 
     def test_error_mapping(self):
         for status, fragment in ((401, "iot:view"), (403, "iot:control"), (404, "not found"), (500, "500")):

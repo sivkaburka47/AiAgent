@@ -1,10 +1,3 @@
-"""Личный календарь Google: просмотр, поиск, создание, изменение и удаление событий.
-
-OAuth «Desktop app» на стандартной библиотеке: `python -m skills.calendar auth`
-открывает браузер, код подтверждения приходит на локальный http-сервер, токены
-хранятся в docker-data/google-token.json. Права — только на события календаря.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -26,8 +19,8 @@ API = "https://www.googleapis.com/calendar/v3"
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 SCOPES = ("https://www.googleapis.com/auth/calendar.events",)
-AUTH_TIMEOUT = 300  # сколько секунд ждать входа через браузер
-MAX_REMIND_MINUTES = 40320  # ограничение Google для popup-напоминаний
+AUTH_TIMEOUT = 300
+MAX_REMIND_MINUTES = 40320
 
 DATE_ONLY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -37,7 +30,6 @@ def token_path() -> Path:
 
 
 class TokenStore:
-    """JSON-файл: access-токен, refresh-токен и expires_at (срок access с запасом)."""
 
     def __init__(self, path: Path | None = None) -> None:
         self.path = Path(path) if path else token_path()
@@ -59,12 +51,10 @@ def _now() -> float:
 
 
 def _with_deadline(tokens: dict) -> dict:
-    """expires_at с запасом в минуту, чтобы не отправить уже истёкший токен."""
     return {**tokens, "expires_at": _now() + tokens.get("expires_in", 3600) - 60}
 
 
 def _token_request(payload: dict, fetch: Callable) -> dict:
-    """Обмен на токены: Google ждёт form-encoded тело, не JSON."""
     data = fetch("POST", TOKEN_URL, body=urlencode(payload)).json()
     if "access_token" not in data:
         detail = data.get("error_description") or str(data)
@@ -73,7 +63,6 @@ def _token_request(payload: dict, fetch: Callable) -> dict:
 
 
 class _Callback(BaseHTTPRequestHandler):
-    """Принимает код подтверждения: GET /?code=... либо ?error=..."""
 
     result: str | None = None
     error: str | None = None
@@ -101,18 +90,17 @@ class _Callback(BaseHTTPRequestHandler):
 
 class _CallbackServer(HTTPServer):
     def handle_timeout(self):
-        pass  # handle_request() вернётся, и цикл авторизации проверит дедлайн
+        pass
 
 
 def authorize(client_id: str, client_secret: str, store: TokenStore, open_browser: bool = True,
               fetch: Callable = http.request, port: int = 0) -> dict:
-    """Вход через браузер: локальный приём кода -> обмен на токены -> сохранение."""
     if not client_id or not client_secret:
         raise ToolError("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are not set: create an OAuth client "
                         "of type 'Desktop app' in Google Cloud and put both values into .env")
     _Callback.result, _Callback.error = None, None
     server = _CallbackServer(("127.0.0.1", port), _Callback)
-    server.timeout = 2  # чтобы handle_request() не ждал вечно без проверки дедлайна
+    server.timeout = 2
     redirect_uri = f"http://127.0.0.1:{server.server_port}"
     params = {
         "client_id": client_id,
@@ -120,7 +108,7 @@ def authorize(client_id: str, client_secret: str, store: TokenStore, open_browse
         "response_type": "code",
         "scope": " ".join(SCOPES),
         "access_type": "offline",
-        "prompt": "consent",  # refresh-токен выдаётся даже при повторном входе
+        "prompt": "consent",
     }
     url = f"{AUTH_URL}?{urlencode(params)}"
     print("Открываю браузер для входа в Google. Если он не открылся, пройдите по ссылке:\n" + url)
@@ -158,12 +146,11 @@ def describe_error(exc: http.HttpError) -> str:
 
 
 class Calendar:
-    """Календарь Google: сам обновляет access-токен по refresh-токену."""
 
     def __init__(self, client_id: str | None = None, client_secret: str | None = None,
                  store: TokenStore | None = None, fetch: Callable = http.request) -> None:
-        self.client_id = client_id or setting("GOOGLE_CLIENT_ID")
-        self.client_secret = client_secret or setting("GOOGLE_CLIENT_SECRET")
+        self.client_id = setting("GOOGLE_CLIENT_ID") if client_id is None else client_id
+        self.client_secret = setting("GOOGLE_CLIENT_SECRET") if client_secret is None else client_secret
         self.store = store or TokenStore()
         self.fetch = fetch
 
@@ -184,11 +171,10 @@ class Calendar:
             response = self.fetch(method, http.with_query(API + path, params), headers=headers, body=body)
         except http.HttpError as exc:
             raise ToolError(describe_error(exc)) from exc
-        return response.json() if response.body.strip() else {}  # DELETE отвечает без тела
+        return response.json() if response.body.strip() else {}
 
 
 def parse_moment(value: str) -> datetime:
-    """Локальный ISO-момент или дата (полночь) -> aware datetime."""
     value = " ".join(str(value or "").split())
     if DATE_ONLY.fullmatch(value):
         return datetime.combine(date.fromisoformat(value), time(0, 0)).astimezone()
@@ -201,28 +187,25 @@ def parse_moment(value: str) -> datetime:
 
 
 def moment_field(value: str, end: bool = False) -> dict:
-    """start/end события: дата без времени — весь день (у end у Google дата исключающая)."""
     if DATE_ONLY.fullmatch(value.strip()):
         day = date.fromisoformat(value.strip())
         if end:
             day += timedelta(days=1)
         return {"date": day.isoformat()}
-    return {"dateTime": parse_moment(value).isoformat(timespec="minutes")}
+    return {"dateTime": parse_moment(value).isoformat(timespec="seconds")}
 
 
 def event_times(start: str, end: str | None) -> dict:
-    """Пара start/end события; без end — час для времени, тот же день для всей даты."""
     start_field = moment_field(start)
     if end:
         return {"start": start_field, "end": moment_field(end, end=True)}
     if "date" in start_field:
         return {"start": start_field, "end": moment_field(start, end=True)}
     finish = parse_moment(start) + timedelta(hours=1)
-    return {"start": start_field, "end": {"dateTime": finish.isoformat(timespec="minutes")}}
+    return {"start": start_field, "end": {"dateTime": finish.isoformat(timespec="seconds")}}
 
 
 def range_field(value: str, closing: bool) -> str:
-    """timeMin/timeMax выборки: дата-конец включает весь этот день по местному времени."""
     moment = parse_moment(value)
     if closing and DATE_ONLY.fullmatch(" ".join(value.split())):
         moment = moment + timedelta(hours=23, minutes=59, seconds=59)
@@ -230,7 +213,6 @@ def range_field(value: str, closing: bool) -> str:
 
 
 def show_moment(value: dict | None) -> str:
-    """Момент события для человека: «8 декабря 18:00» или «8 декабря (весь день)»."""
     if not value:
         return ""
     if "date" in value:
@@ -244,7 +226,7 @@ def event_view(item: dict) -> dict:
     start, end = item.get("start") or {}, item.get("end") or {}
     if "date" in start and "date" in end:
         first = date.fromisoformat(start["date"])
-        last = date.fromisoformat(end["date"]) - timedelta(days=1)  # у Google end исключающий
+        last = date.fromisoformat(end["date"]) - timedelta(days=1)
         day = lambda d: f"{d.day} {MONTHS[d.month - 1]}"
         span = day(first) if first == last else f"{day(first)} – {day(last)}"
         when = f"{span} (весь день)"
@@ -431,7 +413,6 @@ TOOLS = (ListEvents, SearchEvents, CreateEvent, UpdateEvent, DeleteEvent)
 
 
 def create_calendar_tools(calendar: Calendar | None = None) -> list[Tool]:
-    """Инструменты календаря; без GOOGLE_CLIENT_ID список пуст — скилл не настроен."""
     calendar = calendar or Calendar()
     if not calendar.client_id or not calendar.client_secret:
         return []

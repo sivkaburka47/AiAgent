@@ -1,5 +1,3 @@
-"""Заглушки для тестов скиллов: транспорт по сценарию и запуск инструмента через реестр."""
-
 import asyncio
 import email.message
 import json
@@ -11,7 +9,6 @@ from skills import http
 
 
 def reply(body, content_type="text/html; charset=utf-8", status=200, url="", headers=None):
-    """Готовый HttpResponse; тело может быть строкой или байтами."""
     message = email.message.Message()
     message["Content-Type"] = content_type
     for key, value in (headers or {}).items():
@@ -24,7 +21,6 @@ def json_reply(data, status=200, headers=None):
 
 
 def scripted(*responses):
-    """Транспорт, отвечающий по сценарию; исключение в сценарии поднимается как есть."""
     calls, pending = [], list(responses)
 
     def fetch(method, url, **options):
@@ -38,7 +34,6 @@ def scripted(*responses):
 
 
 def api(*routes):
-    """Транспорт с ответами по методу и пути; параметры запроса записываются в calls."""
     calls = []
     table = {(method, path): response for method, path, response in routes}
 
@@ -57,11 +52,6 @@ def api(*routes):
 
 
 def execute(tools, tool_name=None, **arguments):
-    """Выполнить инструмент через реестр: JSON разбирается, текст ошибки остаётся строкой.
-
-    Первым аргументом — инструмент или список инструментов; для одиночного имя берётся из него.
-    Имя именно tool_name, чтобы не путаться с аргументами самого инструмента.
-    """
     if isinstance(tools, Tool):
         tools, tool_name = [tools], tools.name
     output = asyncio.run(ToolRegistry(tools).execute(tool_name, arguments))

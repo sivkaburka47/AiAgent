@@ -124,7 +124,7 @@ class PageTextTest(unittest.TestCase):
         body = "".join(f"<p>Абзац номер {n} с обычным текстом страницы.</p>" for n in range(20))
         title, text = extract_page(f"<html><body><nav><a>Пункт меню</a><div>{body}</div></body></html>")
         self.assertEqual(text.count("Абзац номер"), 20)
-        self.assertIn("Пункт меню", text)  # незакрытый <nav> вынуждает оставить и меню
+        self.assertIn("Пункт меню", text)
 
     def test_snippets(self):
         self.assertEqual(html_to_text(" A <b>bold</b> &amp; <script>hide()</script>text "), "A bold & text")
@@ -136,8 +136,8 @@ class WebSearchToolTest(unittest.TestCase):
         return execute([tool], "web_search", query="python unittest", **arguments)
 
     def test_first_working_source_wins_and_is_remembered(self):
-        fetch, calls = scripted(reply("<html>anomaly</html>", status=202),  # lite показал капчу
-                                reply("", status=403),  # html отказал
+        fetch, calls = scripted(reply("<html>anomaly</html>", status=202),
+                                reply("", status=403),
                                 reply(BING_RSS, "text/xml"), reply(BING_RSS, "text/xml"))
         tool = WebSearchTool(fetch)
         first = self.search(tool, limit=2)
@@ -193,7 +193,7 @@ class FetchUrlToolTest(unittest.TestCase):
                                 http.HttpError(404, "Not Found", "https://example.com/missing"))
         tool = FetchUrlTool(fetch)
         self.assertEqual((self.fetch(tool)["title"], self.fetch(tool)["text"]), ("", text))
-        self.assertEqual(len(calls), 1)  # второй раз страница взята из кэша
+        self.assertEqual(len(calls), 1)
         with self.assertRaisesRegex(ToolError, "PDF"):
             tool.execute("https://example.com/file.pdf")
         self.assertIn("HTTP 404", self.fetch(tool, "https://example.com/missing"))

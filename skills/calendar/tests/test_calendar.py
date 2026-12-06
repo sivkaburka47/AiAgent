@@ -50,7 +50,7 @@ class AuthorizeTest(unittest.TestCase):
             try:
                 result["tokens"] = c.authorize("ID", "SECRET", c.TokenStore(path), open_browser=False,
                                                fetch=fetch, port=port)
-            except BaseException as exc:  # поток: сохраняем и проверим в главном
+            except BaseException as exc:
                 result["error"] = exc
 
         thread = threading.Thread(target=run)
@@ -58,7 +58,7 @@ class AuthorizeTest(unittest.TestCase):
             thread.start()
             page = None
             deadline = time.time() + 5
-            while time.time() < deadline:  # сервер поднимается асинхронно
+            while time.time() < deadline:
                 try:
                     with urllib.request.urlopen(f"http://127.0.0.1:{port}/?code=TESTCODE&scope=calendar",
                                                 timeout=1) as response:
@@ -169,13 +169,13 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(result["id"], "new")
         body = calls[0][4]
         self.assertEqual(body["summary"], "Обед")
-        self.assertEqual(body["start"], {"dateTime": "2026-12-09T13:00+07:00"})
-        self.assertEqual(body["end"], {"dateTime": "2026-12-09T14:00+07:00"})  # час по умолчанию
+        self.assertEqual(body["start"], {"dateTime": "2026-12-09T13:00:00+07:00"})
+        self.assertEqual(body["end"], {"dateTime": "2026-12-09T14:00:00+07:00"})
         self.assertEqual(body["reminders"], {"useDefault": False, "overrides": [{"method": "popup", "minutes": 10}]})
         execute(c.CreateEvent(calendar), summary="Отпуск", start="2026-12-20")
         body = calls[1][4]
         self.assertEqual(body["start"], {"date": "2026-12-20"})
-        self.assertEqual(body["end"], {"date": "2026-12-21"})  # у Google дата конца исключающая
+        self.assertEqual(body["end"], {"date": "2026-12-21"})
 
     def test_update_changes_only_given_fields(self):
         calendar, calls = self.calendar(("PATCH", "/calendar/v3/calendars/primary/events/evt1", json_reply(ITEM)))
@@ -185,8 +185,8 @@ class ToolsTest(unittest.TestCase):
         calendar, calls = self.calendar(("PATCH", "/calendar/v3/calendars/primary/events/evt1", json_reply(ITEM)))
         execute(c.UpdateEvent(calendar), event_id="evt1", start="2026-12-10T09:00", end="2026-12-10T11:00",
                 description="", location="")
-        self.assertEqual(calls[0][4], {"start": {"dateTime": "2026-12-10T09:00+07:00"},
-                                       "end": {"dateTime": "2026-12-10T11:00+07:00"},
+        self.assertEqual(calls[0][4], {"start": {"dateTime": "2026-12-10T09:00:00+07:00"},
+                                       "end": {"dateTime": "2026-12-10T11:00:00+07:00"},
                                        "description": "", "location": ""})
 
     def test_delete_sends_no_body(self):
