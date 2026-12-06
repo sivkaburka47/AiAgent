@@ -5,6 +5,7 @@ model_list:
       api_key: os.environ/OPENAI_API_KEY
 
 litellm_settings:
+  drop_params: true
   callbacks: usage.handler
   json_logs: true
   turn_off_message_logging: true
