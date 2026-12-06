@@ -1,9 +1,3 @@
-"""GitHub через REST API: поиск репозиториев, файлы, коммиты, issues и pull request'ы.
-
-Токен GITHUB_TOKEN не обязателен: без него доступны только публичные данные
-и не более 60 запросов в час. Создание issue и pull request'а требует токен.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -28,7 +22,6 @@ REPO_PARAMETER = {"type": "string", "description": "Repository as owner/name"}
 
 
 def describe_error(exc: http.HttpError, has_token: bool) -> str:
-    """Объяснение ошибки GitHub API, по которому модель может исправить вызов."""
     message = exc.body[:200]
     try:
         message = json.loads(exc.body).get("message", message)
@@ -46,7 +39,6 @@ def describe_error(exc: http.HttpError, has_token: bool) -> str:
 
 
 class GitHub:
-    """Клиент REST API: один запрос — один вызов call()."""
 
     def __init__(self, token: str | None = None, default_repo: str | None = None,
                  fetch: Callable = http.request) -> None:
@@ -55,7 +47,6 @@ class GitHub:
         self.fetch = fetch
 
     def repo(self, value: str | None = None) -> str:
-        """Репозиторий в виде owner/name; без аргумента — GITHUB_DEFAULT_REPO."""
         value = (value or self.default_repo or "").strip().strip("/")
         if not _REPO.fullmatch(value):
             hint = "" if value or self.default_repo else " GITHUB_DEFAULT_REPO is not set."
@@ -72,7 +63,6 @@ class GitHub:
 
 
 def _limit(value: Any, low: int, high: int, name: str = "limit") -> int:
-    """Целое в диапазоне: реестр проверяет только типы верхнего уровня."""
     if type(value) is not int or not low <= value <= high:
         raise ToolError(f"{name} must be between {low} and {high}")
     return value
@@ -92,7 +82,6 @@ def _issue(item: dict) -> dict[str, Any]:
 
 
 def _file_content(item: dict) -> dict[str, Any]:
-    """Текст файла из ответа contents API; большие и бинарные файлы не декодируются."""
     if item.get("size", 0) > MAX_FILE_BYTES:
         return {"content": f"[file is too large to read: {item['size']} bytes; {item.get('download_url')}]",
                 "truncated": True}
@@ -378,7 +367,7 @@ class CommitFile(_GitHubTool):
         if not branch:
             branch = self.client.call("GET", f"/repos/{repo}")["default_branch"]
         quoted = quote(path, safe="/")
-        try:  # обновление требует sha текущего файла; 404 — создаём новый
+        try:
             current = self.client.call("GET", f"/repos/{repo}/contents/{quoted}", params={"ref": branch})
             existing_sha = current["sha"]
         except ToolError:
@@ -425,7 +414,6 @@ TOOLS = (SearchRepos, ReadFile, ListCommits, ListIssues, GetIssue, CreateIssue,
 
 
 def create_github_tools(fetch: Callable = http.request) -> list[Tool]:
-    """Инструменты GitHub с настройками из окружения и .env."""
     client = GitHub(setting("GITHUB_TOKEN"), setting("GITHUB_DEFAULT_REPO"), fetch)
     return [tool(client) for tool in TOOLS]
 

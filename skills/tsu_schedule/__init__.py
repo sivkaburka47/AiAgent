@@ -1,11 +1,3 @@
-"""Расписание ТГУ из системы InTime (только чтение): пары группы по дням и поиск групп.
-
-API открытый, без авторизации: https://intime.tsu.ru/api/web/v1. Группа владельца
-задаётся TSU_GROUP_ID в .env; tsu_find_group находит группу по номеру, чтобы
-посмотреть чужое расписание. Время пар InTime отдаёт в секундах от полуночи UTC,
-Томск живёт в +07 без перехода на летнее время. Ответы кэшируются на 10 минут.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -26,7 +18,6 @@ KINDS = {"LECTURE": "лекция", "SEMINAR": "семинар", "PRACTICE": "п
 
 
 class Cache:
-    """Кэш с TTL: расписание и справочники InTime меняются редко."""
 
     def __init__(self, ttl: float = 600) -> None:
         self.ttl, self.entries = ttl, {}
@@ -40,7 +31,6 @@ class Cache:
 
 
 class Tsu:
-    """Общий для инструментов доступ к InTime: транспорт и кэш."""
 
     def __init__(self, fetch=None, cache: Cache | None = None) -> None:
         self.fetch = fetch or http.get_json
@@ -56,7 +46,6 @@ class Tsu:
 
 
 def _clock(seconds: int) -> str:
-    """Секунды от полуночи UTC -> время пары по Томску, «08:45»."""
     moment = datetime(2000, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=seconds)
     return moment.astimezone(TOMSK).strftime("%H:%M")
 
@@ -69,7 +58,6 @@ def parse_day(value: str) -> date:
 
 
 def default_week(today: date) -> tuple[date, date]:
-    """Текущая неделя: от понедельника до воскресенья."""
     monday = today - timedelta(days=today.weekday())
     return monday, monday + timedelta(days=6)
 
@@ -83,7 +71,6 @@ def groups_of(faculty_id: str, tsu: Tsu) -> list[dict]:
 
 
 def groups_all(tsu: Tsu) -> tuple[dict[str, list[dict]], list[str]]:
-    """Группы всех факультетов параллельно; сбойный запрос повторяется, потом факультет пропускается."""
     faculty_list = faculties(tsu)
     collected, failed = {}, []
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -101,14 +88,13 @@ def groups_all(tsu: Tsu) -> tuple[dict[str, list[dict]], list[str]]:
 
 
 def find_group(number: str, tsu: Tsu) -> tuple[list[dict], list[str]]:
-    """Группы, в чьём номере встречается строка: {id, name, faculty}, максимум 10; и сбойные факультеты."""
     number = " ".join(str(number or "").split()).lower()
     if not number:
         raise ToolError("pass the group number, for example 862402")
     matches = []
-    seen: set[str] = set()  # одна группа числится в нескольких программах — id совпадают
+    seen: set[str] = set()
     all_groups, failed = groups_all(tsu)
-    for faculty in faculties(tsu):  # уже в кэше после groups_all — сетевых запросов не будет
+    for faculty in faculties(tsu):
         for group in all_groups.get(faculty["id"], []):
             name = group["name"].replace(" ", "").lower()
             if (number == name or number in name) and group["id"] not in seen:
@@ -120,7 +106,6 @@ def find_group(number: str, tsu: Tsu) -> tuple[list[dict], list[str]]:
 
 
 def resolve_group(group: str | None, tsu: Tsu) -> tuple[str, str | None]:
-    """Id и название группы: заданная по номеру или группа владельца из TSU_GROUP_ID."""
     if not group:
         default = setting("TSU_GROUP_ID")
         if not default:
@@ -173,7 +158,7 @@ def day_view(entry: dict) -> dict:
 
 def schedule_view(group_id: str, group_name: str | None, start: date, finish: date, tsu: Tsu) -> dict:
     data = schedule(group_id, start.isoformat(), finish.isoformat(), tsu)
-    if group_name is None:  # группа владельца: имя берём из участников пары
+    if group_name is None:
         participants = data.get("groups") or []
         group_name = participants[0].get("name") if participants else group_id
     return {

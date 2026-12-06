@@ -1,9 +1,3 @@
-"""Поиск в интернете без API-ключей и чтение веб-страниц по адресу.
-
-Источники поиска — цепочка: DuckDuckGo → Bing (RSS-выдача) → Wikipedia.
-Сработавший источник запоминается и в следующий раз пробуется первым.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -26,7 +20,7 @@ SNIPPET_CHARS = 300
 TITLE_CHARS = 120
 DEFAULT_FETCH_CHARS = 6000
 MAX_FETCH_CHARS = 20_000
-SEARCH_TIMEOUT = 12  # секунд на один источник
+SEARCH_TIMEOUT = 12
 CACHE_SECONDS = 600
 CACHE_PAGES = 20
 
@@ -39,18 +33,10 @@ RSS_ACCEPT = {"Accept": "application/rss+xml, application/xml;q=0.9, */*;q=0.7"}
 PAGE_ACCEPT = {"Accept": "text/html,application/xhtml+xml,application/json,text/plain;q=0.9,*/*;q=0.5"}
 
 
-# ---------- разметка: текст, адреса ----------
-
-
 class HTMLText(HTMLParser):
-    """Текст из HTML без служебных блоков; блочные теги дают перевод строки.
-
-    Помимо текста всей страницы собирает текст внутри <main> и <article> —
-    там обычно лежит содержание без меню и рекламы.
-    """
 
     HIDDEN = frozenset({"script", "style", "noscript", "svg", "template", "iframe", "object", "embed"})
-    CHROME = HIDDEN | {"nav", "footer", "aside", "header", "form"}  # меню, подвалы и прочая обвязка
+    CHROME = HIDDEN | {"nav", "footer", "aside", "header", "form"}
     BLOCKS = frozenset({"address", "article", "blockquote", "body", "br", "dd", "div", "dt", "figcaption",
                         "figure", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li", "main", "ol", "p", "pre",
                         "section", "table", "td", "th", "tr", "ul"})
@@ -60,10 +46,10 @@ class HTMLText(HTMLParser):
         self.skip = frozenset(skip)
         self.title = ""
         self._parts: list[str] = []
-        self._content: list[str] = []  # то, что внутри main/article
+        self._content: list[str] = []
         self._title: list[str] | None = None
-        self._open: list[str] = []  # незакрытые пропускаемые теги
-        self._landmarks = 0  # вложенность main/article
+        self._open: list[str] = []
+        self._landmarks = 0
 
     def handle_starttag(self, tag, attrs):
         if tag in self.skip:
@@ -80,7 +66,7 @@ class HTMLText(HTMLParser):
 
     def handle_endtag(self, tag):
         if tag in self.skip and tag in self._open:
-            del self._open[self._open.index(tag):]  # закрываются и вложенные в него
+            del self._open[self._open.index(tag):]
         elif tag == "title" and self._title is not None:
             self.title = " ".join("".join(self._title).split())
             self._title = None
@@ -120,16 +106,10 @@ def _extract(html: str, skip: frozenset[str]) -> HTMLText:
 
 
 def html_to_text(fragment: str) -> str:
-    """Видимый текст HTML-фрагмента в одну строку."""
     return " ".join(_extract(fragment, HTMLText.HIDDEN).text().split())
 
 
 def extract_page(html: str) -> tuple[str, str]:
-    """Заголовок и читаемый текст страницы.
-
-    Предпочитается содержание из <main>/<article>. Если незакрытый тег обвязки
-    «съел» почти весь текст, берётся вариант без её пропуска.
-    """
     lenient = _extract(html, HTMLText.HIDDEN)
     strict = _extract(html, HTMLText.CHROME)
     content = strict.content_text()
@@ -140,7 +120,6 @@ def extract_page(html: str) -> tuple[str, str]:
 
 
 def normalize_url(url: str) -> str:
-    """Адрес без регистра хоста, якоря и трекинговых параметров; пустая строка — не веб-адрес."""
     url = url.strip()
     if url.startswith("//"):
         url = "https:" + url
@@ -154,7 +133,6 @@ def normalize_url(url: str) -> str:
 
 
 def clean_results(items: list[dict[str, str]], limit: int) -> list[dict[str, str]]:
-    """Результаты поиска: только веб-адреса, без дублей, рекламы и сервисов самого поисковика."""
     results, seen = [], set()
     for item in items:
         url = normalize_url(item.get("url", ""))
@@ -175,11 +153,7 @@ def cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
-# ---------- источники поиска ----------
-
-
 def parse_rss(body: bytes) -> list[dict[str, str]]:
-    """Результаты из RSS-выдачи Bing."""
     items = []
     for element in ET.fromstring(body).iter():
         if element.tag.rsplit("}", 1)[-1] != "item":
@@ -194,16 +168,12 @@ def parse_rss(body: bytes) -> list[dict[str, str]]:
 
 
 def duck_target(href: str) -> str:
-    """Адрес результата из ссылки-перенаправления DuckDuckGo; пустая строка — реклама."""
     if "duckduckgo.com/l/" in href:
         href = parse_qs(urlsplit(href).query).get("uddg", [""])[0]
     return "" if urlsplit(href).path.startswith("/y.js") else href
 
 
 class _DuckParser(HTMLParser):
-    """Выдача DuckDuckGo: в lite заголовок — a.result-link и td.result-snippet,
-    в html — a.result__a и a.result__snippet. Реклама идёт той же разметкой,
-    но с адресом вида duckduckgo.com/y.js."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -294,7 +264,7 @@ class WebSearchTool(Tool):
     def __init__(self, fetch: Callable = http.request) -> None:
         self.fetch = fetch
         self.backends = dict(BACKENDS)
-        self._preferred = "duckduckgo"  # источник, который ответил в прошлый раз
+        self._preferred = "duckduckgo"
         self.description = (
             "Search the web; returns up to `limit` results with title, url and snippet. "
             f"Snippets are short, so read promising pages with fetch_url. Today is {date.today():%Y-%m-%d}."
@@ -313,7 +283,7 @@ class WebSearchTool(Tool):
         for name in order:
             try:
                 results = clean_results(self.backends[name](self.fetch, query, limit), limit)
-            except Exception as exc:  # источник недоступен или изменил формат — пробуем следующий
+            except Exception as exc:
                 logger.info("Search backend %s failed: %s", name, exc)
                 failures.append(f"{name}: {exc}")
                 continue
