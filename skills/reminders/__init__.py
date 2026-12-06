@@ -1,10 +1,3 @@
-"""Напоминания владельцу: разовые и по расписанию, с доставкой в Telegram или в консоль.
-
-Хранятся в общей SQLite-базе (таблица skill_reminders), время — в UTC.
-ReminderScheduler работает внутри процесса CLI или Telegram-бота: регулярно
-забирает наступившие напоминания и отправляет их.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -30,8 +23,8 @@ from skills import cli, http
 logger = logging.getLogger(__name__)
 
 INTERVAL_SECONDS = 5
-STALE_CLAIM_SECONDS = 300  # заявка старше этого срока считается брошенной
-MISSED_MINUTES = 60  # позже этого срока напоминание помечается как пропущенное
+STALE_CLAIM_SECONDS = 300
+MISSED_MINUTES = 60
 MAX_ATTEMPTS = 5
 REPEATS = ("day", "week", "month")
 WEEKDAYS = ("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")
@@ -44,12 +37,10 @@ def utcnow() -> datetime:
 
 
 def to_utc(wall: datetime) -> datetime:
-    """Наивное локальное время (часовой пояс системы) — в UTC."""
     return wall.astimezone().astimezone(timezone.utc)
 
 
 def local(moment: datetime) -> datetime:
-    """Момент UTC — в локальном времени системы."""
     return moment.astimezone()
 
 
@@ -60,15 +51,14 @@ def _future(moment: datetime, value: str, now: datetime) -> datetime:
 
 
 def parse_moment(value: str | None, now: datetime) -> datetime:
-    """Момент из строки: дата и время, только дата (09:00) или только время (ближайшее)."""
     value = " ".join(str(value or "").split())
     if not value:
         raise ToolError("pass the time: at (for example 2026-12-06T18:00) or in_minutes")
     today = local(now).date()
     try:
-        if len(value) == 10:  # только дата — на 09:00
+        if len(value) == 10:
             return _future(to_utc(datetime.combine(date.fromisoformat(value), time(9, 0))), value, now)
-        if len(value) == 5:  # только время — сегодня или завтра
+        if len(value) == 5:
             clock = time.fromisoformat(value)
             moment = to_utc(datetime.combine(today, clock))
             return moment if moment > now else to_utc(datetime.combine(today + timedelta(days=1), clock))
@@ -83,7 +73,6 @@ def parse_moment(value: str | None, now: datetime) -> datetime:
 
 
 def describe(moment: datetime, now: datetime) -> str:
-    """Момент для человека: «сегодня в 18:00», «завтра в 09:00», «вторник, 8 декабря в 12:30»."""
     moment, today = local(moment), local(now).date()
     clock, day = moment.strftime("%H:%M"), moment.date()
     if day == today:
@@ -104,8 +93,7 @@ def add_month(wall: datetime) -> datetime:
 
 def next_occurrence(due: datetime, repeat: str, weekdays: list[int] | None, until: date | None,
                     now: datetime) -> datetime | None:
-    """Следующее срабатывание повтора после due; None — повтор закончился."""
-    wall = local(due).replace(tzinfo=None)  # арифметика ведётся в локальном времени
+    wall = local(due).replace(tzinfo=None)
     for _ in range(400):
         wall = add_month(wall) if repeat == "month" else wall + timedelta(days=7 if repeat == "week" else 1)
         if repeat == "day" and weekdays and wall.isoweekday() not in weekdays:
@@ -138,7 +126,6 @@ REPEAT_NAMES = {"day": "каждый день", "week": "каждую недел
 
 
 def view(row, now: datetime | None = None) -> dict[str, Any]:
-    """Напоминание для модели и человека."""
     due = datetime.fromisoformat(row["due_at"])
     repeat = REPEAT_NAMES.get(row["repeat"]) if row["repeat"] else None
     if repeat and row["weekdays"]:
@@ -184,7 +171,6 @@ def cancel(conn, owner: str, reminder_id: int, now: datetime | None = None) -> d
 
 
 def roll_to_weekday(moment: datetime, weekdays: list[int]) -> datetime:
-    """Ближайший день из списка, начиная с moment."""
     wall = local(moment).replace(tzinfo=None)
     while wall.isoweekday() not in weekdays:
         wall += timedelta(days=1)
@@ -192,10 +178,6 @@ def roll_to_weekday(moment: datetime, weekdays: list[int]) -> datetime:
 
 
 def claim(conn, owner: str, now: datetime) -> list[dict]:
-    """Забрать наступившие напоминания: помечает заявку и возвращает что отправить.
-
-    Брошенные заявки (процесс умер во время отправки) освобождаются и считаются попыткой.
-    """
     stale, stamp = (now - timedelta(seconds=STALE_CLAIM_SECONDS)).isoformat(), now.isoformat()
     conn.execute("UPDATE skill_reminders SET claimed_at=NULL, attempts=attempts+1 "
                  "WHERE owner=? AND status='pending' AND claimed_at<?", (owner, stale))
@@ -211,13 +193,12 @@ def claim(conn, owner: str, now: datetime) -> list[dict]:
 
 
 def complete(conn, owner: str, reminder_id: int, now: datetime) -> None:
-    """Успешная отправка: разовое выполнено, повтор сдвигается на следующий раз."""
     row = one(conn, owner, reminder_id)
     if row["repeat"]:
         following = next_occurrence(datetime.fromisoformat(row["due_at"]), row["repeat"],
                                     json.loads(row["weekdays"]) if row["weekdays"] else None,
                                     date.fromisoformat(row["until"]) if row["until"] else None, now)
-        if following is None:  # повтор закончился
+        if following is None:
             conn.execute("UPDATE skill_reminders SET claimed_at=NULL, status='done' WHERE id=?", (reminder_id,))
         else:
             conn.execute("UPDATE skill_reminders SET claimed_at=NULL, due_at=?, status='pending' WHERE id=?",
@@ -227,7 +208,6 @@ def complete(conn, owner: str, reminder_id: int, now: datetime) -> None:
 
 
 def release(conn, owner: str, reminder_id: int) -> None:
-    """Отправка не удалась: напоминание вернётся в очередь."""
     conn.execute("UPDATE skill_reminders SET claimed_at=NULL, attempts=attempts+1 WHERE owner=? AND id=?",
                  (owner, reminder_id))
 
@@ -240,18 +220,12 @@ def message_for(row: dict, now: datetime) -> str:
 
 
 class ConsoleSink:
-    """Печать в терминал — для работы через CLI."""
 
     async def __call__(self, message: str) -> None:
         print(f"\n[Напоминание] {message}", flush=True)
 
 
 class WindowsToastSink:
-    """Всплывающее уведомление Windows (toast) через PowerShell — без печати в консоль.
-
-    Работает и внутри CLI/бота, и в задаче планировщика Windows. Неудачный показ —
-    недоставленное напоминание: планировщик вернёт его в очередь и повторит.
-    """
 
     APP_ID = r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"
 
@@ -277,8 +251,7 @@ class WindowsToastSink:
                 "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("
                 f"'{WindowsToastSink.APP_ID}').Show($toast)")
             encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
-            # без CREATE_NO_WINDOW powershell, вызванный из pythonw-задачи планировщика,
-            # открывал бы мигающее консольное окно при каждом напоминании
+
             done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
                                   capture_output=True, timeout=20,
                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -290,7 +263,6 @@ class WindowsToastSink:
 
 
 class TelegramSink:
-    """Отправка владельцу через Bot API — без aiogram."""
 
     def __init__(self, token: str, chat_id: str, fetch: Callable = http.request) -> None:
         self.token, self.chat_id, self.fetch = token, chat_id, fetch
@@ -307,19 +279,35 @@ def is_windows() -> bool:
     return os.name == "nt"
 
 
+class MultiSink:
+
+    def __init__(self, sinks: list[Callable]) -> None:
+        self.sinks = sinks
+
+    async def __call__(self, message: str) -> None:
+        failures = []
+        for sink in self.sinks:
+            try:
+                await sink(message)
+            except Exception as exc:
+                failures.append(f"{type(sink).__name__}: {exc}")
+        if len(failures) == len(self.sinks):
+            raise ToolError("; ".join(failures))
+        for line in failures:
+            logger.warning("Reminder delivered partially: %s", line)
+
+
 def default_sink(owner: str) -> Callable:
-    """Куда отправлять: в Telegram с токеном бота и числовым id владельца, иначе
-    всплывающее уведомление Windows (плюс консоль) или просто консоль."""
+    sinks: list[Callable] = [ConsoleSink()]
     token = setting("TELEGRAM_BOT_TOKEN")
     if token and owner.isascii() and owner.isdigit():
-        return TelegramSink(token, owner)
+        sinks.append(TelegramSink(token, owner))
     if is_windows():
-        return WindowsToastSink()
-    return ConsoleSink()
+        sinks.append(WindowsToastSink())
+    return sinks[0] if len(sinks) == 1 else MultiSink(sinks)
 
 
 class ReminderScheduler:
-    """Фоновая задача: раз в interval секунд отправляет наступившие напоминания."""
 
     def __init__(self, db, owner: str, sink: Callable | None = None, interval: float = INTERVAL_SECONDS,
                  clock: Callable = utcnow) -> None:
@@ -342,7 +330,6 @@ class ReminderScheduler:
             await asyncio.sleep(self.interval)
 
     async def tick(self) -> list[str]:
-        """Отправить всё, что наступило; возвращает доставленные сообщения."""
         now = self.clock()
         with self.db.transaction() as conn:
             taken = claim(conn, self.owner, now)
@@ -369,7 +356,6 @@ class ReminderScheduler:
 
 
 def start_reminders(db, owner: str) -> ReminderScheduler:
-    """Запустить планировщик в текущем цикле событий; остановить — через stop()."""
     return ReminderScheduler(db, owner).start()
 
 
@@ -377,7 +363,6 @@ TASK_NAME = "AiAgentReminders"
 
 
 def _console_text(data: bytes) -> str:
-    """Вывод консольных утилит Windows: пробуем utf-8, затем OEM-кодировку."""
     for encoding in ("utf-8", "cp866", "cp1251"):
         try:
             return data.decode(encoding)
@@ -387,12 +372,6 @@ def _console_text(data: bytes) -> str:
 
 
 def _task_xml(python: Path, now: datetime) -> str:
-    """XML определения задачи: pythonw раз в минуту, без cmd-обёртки и без окна.
-
-    Планировщик не умеет запускать задачи «скрытым окном», а cmd/bat-файл в
-    интерактивном сеансе открывает видимое консольное окно — поэтому действие
-    задачи запускает pythonw напрямую, с корнем репозитория как рабочим каталогом.
-    """
     return (
         '<?xml version="1.0" encoding="UTF-16"?>\n'
         '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">\n'
@@ -425,16 +404,13 @@ def _task_xml(python: Path, now: datetime) -> str:
 
 
 def install_windows_task() -> str:
-    """Зарегистрировать задачу: раз в минуту проверять напоминания без окна."""
     if not is_windows():
         raise ToolError("the scheduler task is Windows-only")
-    python = Path(sys.executable).with_name("pythonw.exe")  # без консольного окна
+    python = Path(sys.executable).with_name("pythonw.exe")
     if not python.exists():
         python = Path(sys.executable)
     with tempfile.TemporaryDirectory() as folder:
-        # определение нужно планировщику только в момент регистрации; хранить файл
-        # в docker-data нельзя — каталог данных однажды уже пересобрали, и задача
-        # осталась запускать несуществующий cmd-файл
+
         definition = Path(folder) / f"{TASK_NAME}.xml"
         definition.write_text(_task_xml(python, utcnow()), encoding="utf-16")
         done = subprocess.run(["schtasks", "/Create", "/F", "/TN", TASK_NAME,
@@ -457,7 +433,6 @@ def uninstall_windows_task() -> str:
 
 
 def _weekdays(value: Any) -> list[int] | None:
-    """Дни недели повтора (1 — понедельник); None — некорректное значение."""
     if isinstance(value, list) and value and all(type(day) is int and 1 <= day <= 7 for day in value):
         return sorted(set(value))
     return None
@@ -521,11 +496,11 @@ class CreateReminder(Tool):
                 raise ToolError(f"every must be one of: {', '.join(REPEATS)}")
             if weekdays and (every != "day" or days is None):
                 raise ToolError("weekdays must be numbers 1..7 and only go with every=day")
-            if moment <= now:  # время уже прошло — начинаем со следующего повтора
+            if moment <= now:
                 moment = next_occurrence(moment, every, days, last, now)
                 if moment is None:
                     raise ToolError("until ends before the next occurrence")
-            if every == "day" and days:  # первый раз — не раньше подходящего дня недели
+            if every == "day" and days:
                 moment = roll_to_weekday(moment, days)
         else:
             if weekdays or last:

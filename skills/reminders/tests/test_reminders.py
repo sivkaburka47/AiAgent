@@ -23,12 +23,10 @@ TASK_NS = "http://schemas.microsoft.com/windows/2004/02/mit/task"
 
 
 def task_text(root, tag):
-    """Текст элемента определения задачи планировщика."""
     return root.find(f".//{{{TASK_NS}}}{tag}").text
 
 
 def wall(*parts):
-    """Наивное локальное время — в UTC (тесты не зависят от пояса машины)."""
     return r.to_utc(datetime(*parts))
 
 
@@ -74,7 +72,7 @@ class TimeTest(unittest.TestCase):
                          wall_date(datetime(2027, 2, 28)))
         self.assertIsNone(r.next_occurrence(friday, "day", None, datetime(2026, 12, 4).date(), NOW))
         self.assertEqual(r.next_occurrence(friday, "day", None, datetime(2026, 12, 31).date(), NOW), wall_date(day))
-        # повтор, пропущенный на несколько дней, продолжается со следующего будущего раза
+
         self.assertEqual(r.next_occurrence(wall_date(datetime(2026, 11, 30)), "day", None, None, NOW), wall_date(day))
 
 
@@ -106,7 +104,6 @@ class StoreTest(unittest.TestCase):
 
 
 class QueueTest(unittest.TestCase):
-    """Забор напоминаний из базы: заявки, повторы, брошенные заявки, лимит попыток."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -123,7 +120,7 @@ class QueueTest(unittest.TestCase):
             future = r.add(conn, "42", "Будущее", now + timedelta(hours=1))
             taken = r.claim(conn, "42", now)
             self.assertEqual([row["id"] for row in taken], [once["id"], daily["id"]])
-            self.assertEqual(r.claim(conn, "42", now), [])  # уже забрано
+            self.assertEqual(r.claim(conn, "42", now), [])
             r.complete(conn, "42", once["id"], now)
             r.complete(conn, "42", daily["id"], now)
             self.assertEqual(r.one(conn, "42", once["id"])["status"], "done")
@@ -150,7 +147,7 @@ class QueueTest(unittest.TestCase):
                 r.release(conn, "42", row["id"])
         with self.db.transaction() as conn:
             self.assertEqual(r.one(conn, "42", row["id"])["attempts"], r.MAX_ATTEMPTS)
-            self.assertEqual(r.claim(conn, "42", r.utcnow()), [])  # попытки кончились
+            self.assertEqual(r.claim(conn, "42", r.utcnow()), [])
             self.assertEqual(r.one(conn, "42", row["id"])["status"], "failed")
 
     def test_stale_claim_is_recovered(self):
@@ -161,7 +158,7 @@ class QueueTest(unittest.TestCase):
             later = now + timedelta(seconds=r.STALE_CLAIM_SECONDS + 1)
             taken = r.claim(conn, "42", later)
             self.assertEqual([item["id"] for item in taken], [row["id"]])
-            self.assertEqual(taken[0]["attempts"], 1)  # брошенная заявка считается попыткой
+            self.assertEqual(taken[0]["attempts"], 1)
 
     def test_message_marks_missed(self):
         now = r.utcnow()
@@ -172,7 +169,6 @@ class QueueTest(unittest.TestCase):
 
 
 def recording_sink():
-    """Приёмник, запоминающий сообщения; для проверок планировщика."""
     messages = []
 
     async def sink(message: str) -> None:
@@ -257,17 +253,46 @@ class SinkTest(unittest.TestCase):
             asyncio.run(r.TelegramSink("TOKEN", "4242", fetch=fetch)("Привет"))
 
     def test_default_sink(self):
-        with patch("skills.reminders.setting", return_value="BOT"):
-            self.assertIsInstance(r.default_sink("4242"), r.TelegramSink)
-            sink = r.default_sink("user-42")  # не число — в Telegram не уйдёт
-            self.assertIsInstance(sink, (r.WindowsToastSink, r.ConsoleSink))
-            self.assertNotIsInstance(sink, r.TelegramSink)
+        with patch("skills.reminders.setting", return_value="BOT"), \
+             patch("skills.reminders.is_windows", return_value=True):
+            sink = r.default_sink("4242")
+            self.assertEqual([type(s) for s in sink.sinks],
+                             [r.ConsoleSink, r.TelegramSink, r.WindowsToastSink])
+            sink = r.default_sink("user-42")
+            self.assertEqual([type(s) for s in sink.sinks],
+                             [r.ConsoleSink, r.WindowsToastSink])
         with patch("skills.reminders.setting", return_value=None), \
              patch("skills.reminders.is_windows", return_value=False):
             self.assertIsInstance(r.default_sink("4242"), r.ConsoleSink)
-        with patch("skills.reminders.setting", return_value=None), \
-             patch("skills.reminders.is_windows", return_value=True):
-            self.assertIsInstance(r.default_sink("4242"), r.WindowsToastSink)
+        with patch("skills.reminders.setting", return_value="BOT"), \
+             patch("skills.reminders.is_windows", return_value=False):
+            sink = r.default_sink("4242")
+            self.assertIsInstance(sink, r.MultiSink)
+            self.assertEqual([type(s) for s in sink.sinks], [r.ConsoleSink, r.TelegramSink])
+
+    def test_multi_sink_delivers_to_every_channel(self):
+        first, seen_first = recording_sink()
+        second, seen_second = recording_sink()
+        asyncio.run(r.MultiSink([first, second])("Привет"))
+        self.assertEqual(seen_first, ["Привет"])
+        self.assertEqual(seen_second, ["Привет"])
+
+    def test_multi_sink_survives_one_failed_channel(self):
+        class Broken:
+            async def __call__(self, message):
+                raise ToolError("down")
+
+        sink, messages = recording_sink()
+        asyncio.run(r.MultiSink([Broken(), sink])("Привет"))
+        self.assertEqual(messages, ["Привет"])
+
+    def test_multi_sink_raises_when_all_channels_fail(self):
+        class Broken:
+            async def __call__(self, message):
+                raise ToolError("down")
+
+        with self.assertRaisesRegex(ToolError, "Broken: down.*Broken: down"):
+            asyncio.run(r.MultiSink([Broken(), Broken()])("Привет"))
 
 
 class WindowsToastTest(unittest.TestCase):
@@ -280,7 +305,7 @@ class WindowsToastTest(unittest.TestCase):
             script = base64.b64decode(args[4]).decode("utf-16-le")
             self.assertIn("ToastText02", script)
             self.assertIn("Позвонить &lt;маме&gt; &amp; &apos;выйти&apos;", script)
-            # powershell из pythonw-задачи планировщика не должен мигать консолью
+
             self.assertEqual(run.call_args.kwargs.get("creationflags"),
                              getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
@@ -288,21 +313,20 @@ class WindowsToastTest(unittest.TestCase):
         done = subprocess.CompletedProcess([], 1, stdout=b"", stderr=b"boom")
         with patch("skills.reminders.subprocess.run", return_value=done):
             with self.assertRaisesRegex(ToolError, "boom"):
-                r.WindowsToastSink._show("x")  # недоставка: планировщик вернёт в очередь
+                r.WindowsToastSink._show("x")
 
     def test_success_is_quiet(self):
         done = subprocess.CompletedProcess([], 0, stdout="", stderr="")
         with patch("skills.reminders.subprocess.run", return_value=done):
-            r.WindowsToastSink._show("x")  # не бросает
+            r.WindowsToastSink._show("x")
 
 
 class TaskXmlTest(unittest.TestCase):
-    """Определение задачи планировщика: pythonw напрямую, без cmd-обёртки и окна."""
 
     def test_escapes_paths_and_stays_valid_xml(self):
         xml = r._task_xml(PureWindowsPath("C:/P&<>/pythonw.exe"), NOW)
         declaration, body = xml.split("?>", 1)
-        self.assertIn("UTF-16", declaration)  # schtasks читает определение в UTF-16
+        self.assertIn("UTF-16", declaration)
         root = ET.fromstring(body)
         self.assertEqual(task_text(root, "Command"), "C:\\P&<>\\pythonw.exe")
         self.assertEqual(task_text(root, "Arguments"), "-m skills.reminders check")
@@ -332,14 +356,13 @@ class ToolsTest(unittest.TestCase):
     def test_seconds_delay(self):
         made = execute(self.tools, "create_reminder", text="Через полминуты", in_seconds=30)
         self.assertEqual(made["status"], "pending")
-        # нет ошибок на кириллице и на самой идее секунд
 
     def test_repeat_started_from_a_past_moment(self):
         past = (r.local(r.utcnow()) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")
         made = execute(self.tools, "create_reminder", text="Будни", at=past, every="day", weekdays=[1, 2, 3, 4, 5])
         self.assertEqual(made["status"], "pending")
         self.assertIn("понедельник", made["repeat"])
-        self.assertGreater(made["at"], past)  # первый раз — в будущем, в рабочий день
+        self.assertGreater(made["at"], past)
 
     def test_validation_errors(self):
         cases = (
@@ -348,7 +371,7 @@ class ToolsTest(unittest.TestCase):
             ({"text": "x", "at": "2020-01-01T10:00"}, "in the past"),
             ({"text": "x", "at": "2026-13-40T10:00"}, "cannot parse"),
             ({"text": "x", "in_minutes": 0}, "between 1 and 525600"),
-            ({"text": "x", "in_minutes": True}, "must be of type integer"),  # bool отсекает реестр
+            ({"text": "x", "in_minutes": True}, "must be of type integer"),
             ({"text": "x", "in_minutes": 5, "at": "2099-01-01T10:00"}, "only one of"),
             ({"text": "x", "in_seconds": 30, "in_minutes": 5}, "only one of"),
             ({"text": "x", "in_seconds": 0}, "between 1 and 86400"),
@@ -361,7 +384,7 @@ class ToolsTest(unittest.TestCase):
             ({"text": "x", "at": "2099-01-01T10:00", "every": "day", "until": "завтра"}, "YYYY-MM-DD"),
         )
         for kwargs, message in cases:
-            with self.subTest(kwargs=kwargs):  # реестр возвращает ошибку строкой, не бросает
+            with self.subTest(kwargs=kwargs):
                 self.assertRegex(execute(self.tools, "create_reminder", **kwargs), message)
 
 
@@ -390,7 +413,7 @@ class CheckServiceTest(unittest.TestCase):
             daily_row = r.one(conn, "42", daily["id"])
             self.assertEqual(daily_row["status"], "pending")
             self.assertGreater(datetime.fromisoformat(daily_row["due_at"]), r.utcnow())
-        # очередь пуста: второй check ничего не доставляет
+
         with contextlib.ExitStack() as stack:
             for item in self.patches:
                 stack.enter_context(item)
@@ -403,7 +426,7 @@ class CheckServiceTest(unittest.TestCase):
         seen = []
 
         def fake_schtasks(args, **kwargs):
-            # определение задачи читаем сразу: временный каталог живёт только внутри install
+
             xml = None
             if "/XML" in args:
                 xml = Path(args[args.index("/XML") + 1]).read_text(encoding="utf-16")
@@ -426,7 +449,7 @@ class CheckServiceTest(unittest.TestCase):
         self.assertEqual(delete[:3], ["schtasks", "/Delete", "/F"])
         self.assertIsNone(nothing)
 
-        root = ET.fromstring(definition.split("?>", 1)[1])  # объявление UTF-16 — для schtasks
+        root = ET.fromstring(definition.split("?>", 1)[1])
         python = Path(sys.executable).with_name("pythonw.exe")
         python = str(python) if python.exists() else str(Path(sys.executable))
         self.assertEqual(task_text(root, "Command"), python)
@@ -435,7 +458,7 @@ class CheckServiceTest(unittest.TestCase):
         self.assertEqual(task_text(root, "Interval"), "PT1M")
         self.assertEqual(task_text(root, "LogonType"), "InteractiveToken")
         self.assertEqual(task_text(root, "DisallowStartIfOnBatteries"), "false")
-        self.assertNotIn(".cmd", definition)  # мигавшее окно — это было окно cmd-обёртки
+        self.assertNotIn(".cmd", definition)
 
     def test_service_refused_off_windows(self):
         with patch("skills.reminders.is_windows", return_value=False),              contextlib.ExitStack() as stack:
