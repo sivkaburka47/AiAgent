@@ -34,7 +34,8 @@ python3 -m unittest discover -s core/tests -t .
 
 ## Навыки (SKILL.md)
 
-Навык — папка с файлом `SKILL.md` в `core/prompts/skills/` (или в папке из `--skills`):
+Навык — папка с файлом `SKILL.md`; стандартно они лежат в `skills/`, рядом с кодом
+скилла (дополнительные папки можно передать через `--skills`):
 
 ```markdown
 ---

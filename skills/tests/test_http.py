@@ -98,14 +98,14 @@ class RequestTest(unittest.TestCase):
         self.assertEqual(response.headers.get("content-TYPE"), "application/json")
 
     def test_decoding(self):
-        for path in ("/cp1251", "/meta"):  # charset in the header, then only in <meta>
+        for path in ("/cp1251", "/meta"):
             with self.subTest(path=path):
                 prefix = '<meta charset="windows-1251">' if path == "/meta" else ""
                 self.assertEqual(http.request("GET", self.server.base + path).text(), prefix + "Привет")
-        self.assertEqual(http.decode_text(PRIVET_CP1251), "Привет")  # no hint: utf-8 fails, cp1251 fits
+        self.assertEqual(http.decode_text(PRIVET_CP1251), "Привет")
         self.assertEqual(http.decode_text("Привет".encode("utf-8"), "text/html; charset=utf-8"), "Привет")
         self.assertEqual(http.decode_text(b"\xff\xfe", "text/plain; charset=no-such-charset"), "яю")
-        self.assertEqual(http.decode_text(b"\x98\x98"), "\ufffd\ufffd")  # nothing fits: replacement characters
+        self.assertEqual(http.decode_text(b"\x98\x98"), "\ufffd\ufffd")
 
     def test_body_is_limited(self):
         self.assertEqual(len(http.request("GET", f"{self.server.base}/big", max_bytes=1000).body), 1000)
@@ -132,7 +132,7 @@ class PublicUrlTest(unittest.TestCase):
     def test_local_and_private_targets_are_refused(self):
         cases = {
             "http://127.0.0.1/": "private address",
-            "http://localhost:4000/v1/models": "not allowed",  # the local LLM gateway
+            "http://localhost:4000/v1/models": "not allowed",
             "http://localhost:80/": "local address",
             "http://machine.local/x": "local address",
             "http://10.0.0.1/": "private address",
@@ -158,7 +158,7 @@ class PublicUrlTest(unittest.TestCase):
     def test_request_mode_and_redirect_guard(self):
         with patch("skills.http.socket.getaddrinfo", side_effect=OSError("no network in tests")):
             with self.assertRaisesRegex(ToolError, "cannot resolve"):
-                http.request("GET", "https://example.com/", public_only=True)  # never leaves the machine
+                http.request("GET", "https://example.com/", public_only=True)
         redirect = http._PublicRedirectHandler()
         with self.assertRaisesRegex(ToolError, "private address"):
             redirect.redirect_request(http.urllib.request.Request("https://example.com/"), None,

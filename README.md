@@ -10,7 +10,7 @@
 
 | Каталог | Что внутри |
 |---|---|
-| `core/` | Ядро: цикл агента (`agent_loop.py`), инструменты и их реестр (`tools/`), навигационные навыки (`skills.py`, промпты в `prompts/skills/`), уплотнение истории (`compaction.py`), клиент шлюза (`llm.py`) |
+| `core/` | Ядро: цикл агента (`agent_loop.py`), инструменты и их реестр (`tools/`), загрузчик навыков (`skills.py`; сами навыки — папки в `skills/`), уплотнение истории (`compaction.py`), клиент шлюза (`llm.py`) |
 | `memory/` | Долговременная память (факты с векторным поиском), история сессий, общая очередь задач CLI↔Telegram — всё в SQLite |
 | `interfaces/` | Сборка агента (`agent.py`), сервис разговоров с очередью (`service.py`), CLI (`cli/main.py`), Telegram-бот (`telegram/bot.py`) |
 | `infra/` | Docker: шлюз LiteLLM (`gateway/`), изолированная песочница shell (`sandbox/`), сквозная проверка (`smoke.py`), отчёт по расходу (`observability/report.py`) |
@@ -81,7 +81,7 @@ python -m interfaces.telegram.bot      # бот, нужен TELEGRAM_BOT_TOKEN
   при переполнении окна.
 - **Скиллы**: `web_search`, `fetch_url`, `github_*`, `create/list/cancel_reminder`,
   `calendar_*`, `tsu_schedule`, `tsu_find_group`, `smart_home_*` — инструкции для модели в
-  `core/prompts/skills/<имя>/SKILL.md`.
+  `skills/<имя>/SKILL.md`, рядом с кодом скилла.
 
 ## Тесты
 
@@ -89,7 +89,7 @@ python -m interfaces.telegram.bot      # бот, нужен TELEGRAM_BOT_TOKEN
 python -m unittest discover -s core/tests -t .
 python -m unittest discover -s interfaces/tests -t .
 python -m unittest infra.sandbox.test_permissions
-python -m unittest discover -s skills/tests -t .
+python -m unittest discover -s skills -t .
 ```
 
 Тесты не ходят в сеть: ответы сервисов подменяются заглушками. Сетевые проверки

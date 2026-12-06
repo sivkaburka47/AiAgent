@@ -6,13 +6,15 @@
 ## Карта модулей
 
 - `core/` — ядро агента: цикл (`agent_loop.py`), инструменты (`tools/base.py` — базовый
-  `Tool`, `tools/registry.py` — реестр, `tools/fs.py` — файлы), навыки (`skills.py` +
-  `prompts/skills/*/SKILL.md`), уплотнение контекста (`compaction.py`), клиент шлюза (`llm.py`).
+  `Tool`, `tools/registry.py` — реестр, `tools/fs.py` — файлы), навыки (`skills.py` —
+  загрузчик папок `SKILL.md`), уплотнение контекста (`compaction.py`), клиент шлюза (`llm.py`).
 - `memory/` — факты, сессии, очередь задач; хранение в SQLite через `shared/db.py`.
 - `interfaces/` — точка сборки агента `agent.py::build_agent` (сюда добавляются новые
   инструменты), сервис `service.py`, CLI и Telegram-бот.
 - `infra/` — docker-compose, шлюз LiteLLM (`gateway/`), песочница shell (`sandbox/`).
-- `skills/` — скиллы агента; сборка `__init__.py::create_skill_tools`; детали в `skills/README.md`.
+- `skills/` — скиллы агента, каждый в своей папке: код в `__init__.py`, CLI — `__main__.py`,
+  инструкция для модели — `SKILL.md`; сборка `__init__.py::create_skill_tools`;
+  детали в `skills/README.md`.
 - `shared/` — `config.py` (настройки из окружения и `.env`), `db.py` (SQLite).
 
 ## Команды
@@ -22,7 +24,7 @@
 python -m unittest discover -s core/tests -t .
 python -m unittest discover -s interfaces/tests -t .
 python -m unittest infra.sandbox.test_permissions
-python -m unittest discover -s skills/tests -t .
+python -m unittest discover -s skills -t .
 
 # инфраструктура
 docker compose build sandbox
@@ -47,9 +49,11 @@ python -m skills.web_search search "запрос"
   `AccessController`/`ShellExecutor`, см. `core/permissions.py`), скиллы — через
   `create_skill_tools`. Сетевые вызовы тестируйте подменой транспорта
   (см. `skills/tests/support.py`).
-- **Новый скилл**: модуль в `skills/`, инструменты через `create_skill_tools`,
-  инструкция для модели — `core/prompts/skills/<имя>/SKILL.md`, раздел в
-  `skills/README.md`, CLI-запуск `python -m skills.<модуль>` для проверки без модели.
+- **Новый скилл**: папка в `skills/` — код с инструментами в `__init__.py`, CLI-запуск
+  `python -m skills.<имя>` через `__main__.py`, инструкция для модели — `SKILL.md`,
+  документация для человека — `README.md`, тесты — `tests/` в той же папке;
+  инструменты подключаются через `create_skill_tools`, строка в таблице
+  `skills/README.md`.
 - **Тесты** не зависят от сети, времени реального мира (подменяйте часы) и чужих
   каталогов; временные файлы — через `tempfile`. Падение `core.tests.test_tools.
   test_cannot_escape_workspace` на Windows без Developer Mode — ограничение

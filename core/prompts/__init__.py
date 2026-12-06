@@ -7,7 +7,7 @@ from pathlib import Path
 from core.skills import SkillLibrary
 
 PROMPTS_DIR = Path(__file__).parent
-SKILLS_DIR = PROMPTS_DIR / "skills"
+SKILLS_DIR = PROMPTS_DIR.parent.parent / "skills"  # навыки лежат в пакете skills/, рядом со своим кодом
 
 
 def load_system_prompt(skills: SkillLibrary | None = None) -> str:

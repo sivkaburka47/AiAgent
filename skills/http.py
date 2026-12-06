@@ -1,6 +1,3 @@
-"""HTTP-помощник для скиллов: стандартная библиотека, лимит размера ответа,
-запрет приватных адресов для URL, которые присылает модель."""
-
 from __future__ import annotations
 
 import email.message
@@ -20,28 +17,27 @@ from core.tools.base import ToolError
 MAX_BODY_BYTES = 2_000_000
 DEFAULT_TIMEOUT = 20
 ALLOWED_PORTS = {80, 443}
-# Описательный User-Agent требуют GitHub и Wikimedia
+
 USER_AGENT = "AiAgentPersonalAssistant/0.1 (https://github.com/sivkaburka47/AiAgent)"
 _LOCAL_HOSTNAMES = ("localhost", ".local", ".internal", ".home.arpa")
 _META_CHARSET = re.compile(rb"""<meta[^>]+charset=["']?([a-z0-9_.:-]+)""", re.IGNORECASE)
 
 
 class HttpError(ToolError):
-    """Сервер ответил с ошибкой 4xx/5xx."""
 
     def __init__(self, status: int, body: str, url: str, headers: email.message.Message | None = None) -> None:
         self.status = status
         self.body = body
-        self.headers = headers  # заголовки ответа, если известны
+        self.headers = headers
         super().__init__(f"HTTP {status} from {url}: {body[:300]}")
 
 
 @dataclass
 class HttpResponse:
     status: int
-    headers: email.message.Message  # имена заголовков нечувствительны к регистру
+    headers: email.message.Message
     body: bytes
-    url: str = ""  # итоговый адрес после перенаправлений
+    url: str = ""
 
     def text(self) -> str:
         return decode_text(self.body, self.headers.get("Content-Type", ""))
@@ -54,7 +50,6 @@ class HttpResponse:
 
 
 def check_public_url(url: str) -> None:
-    """URL, который можно открывать по просьбе модели: только http(s) на публичный адрес."""
     parts = urllib.parse.urlsplit(url)
     host = parts.hostname or ""
     try:
@@ -95,11 +90,6 @@ def request(
     max_bytes: int = MAX_BODY_BYTES,
     public_only: bool = False,
 ) -> HttpResponse:
-    """Выполнить запрос и вернуть не больше max_bytes тела ответа.
-
-    Сетевые ошибки и статусы 4xx/5xx превращаются в ToolError — модель их увидит.
-    `public_only` запрещает локальные и приватные адреса, в том числе после перенаправления.
-    """
     if public_only:
         check_public_url(url)
     data = None
@@ -138,7 +128,6 @@ def get_json(url: str, params: dict | None = None, headers: dict[str, str] | Non
 
 
 def with_query(url: str, params: dict | None) -> str:
-    """Добавить параметры к URL, не трогая уже имеющиеся."""
     if not params:
         return url
     query = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None}, doseq=True)
@@ -146,7 +135,6 @@ def with_query(url: str, params: dict | None) -> str:
 
 
 def decode_text(data: bytes, content_type: str = "") -> str:
-    """Текст из тела ответа: charset из заголовка, затем из <meta>, затем перебор типичных."""
     charset = None
     if content_type:
         charset = email.message.Message([f"Content-Type: {content_type}"]).get_param("charset")
